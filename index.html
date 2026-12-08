@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+  <title>Подарки за подписку</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      background: linear-gradient(135deg, #d94a7a 0%, #a12e5a 100%);
+      color: white;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+    }
+    .card { max-width: 420px; width: 100%; }
+    .emoji { font-size: 72px; margin-bottom: 16px; display: block; }
+    h1 { font-size: 22px; font-weight: 700; margin-bottom: 12px; line-height: 1.25; }
+    p { font-size: 15px; opacity: .88; margin-bottom: 24px; line-height: 1.5; }
+    .spinner {
+      width: 44px; height: 44px; margin: 0 auto 16px;
+      border: 3px solid rgba(255,255,255,.24);
+      border-top-color: white; border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .status { font-size: 13px; opacity: .7; min-height: 18px; }
+    .error {
+      background: rgba(0,0,0,.2); padding: 14px 18px;
+      border-radius: 12px; font-size: 14px; margin-top: 12px; display: none;
+    }
+    .btn {
+      display: inline-block; background: white; color: #a12e5a;
+      font-weight: 700; padding: 12px 22px; border-radius: 999px;
+      text-decoration: none; font-size: 15px; margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="emoji">🎁</span>
+    <h1 id="title">Готовлю ваши подарки…</h1>
+    <div class="spinner" id="spinner"></div>
+    <p id="status" class="status">Одна секунда</p>
+    <div class="error" id="error"></div>
+    <a class="btn" id="fallback" style="display:none;" target="_top">Открыть диалог с ботом →</a>
+  </div>
+
+  <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
+  <script>
+    // ════════════════════════════════════════════════════
+    // НАСТРОЙКИ — ЗАМЕНИ НА СВОИ
+    // ════════════════════════════════════════════════════
+    const BACKEND_URL = 'https://ВАШ-АДРЕС.trycloudflare.com'; // URL вашего backend-сервера
+    const GROUP_ID    = 61700273;  // Числовой ID вашей ВК-группы
+    const DEFAULT_SLUG = 'efir_1'; // Дефолтный slug если ссылка без #e=
+    // ════════════════════════════════════════════════════
+
+    (function() {
+      const $ = id => document.getElementById(id);
+
+      // Slug приходит в hash: vk.com/app12345#e=efir_1
+      const hashParams = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+      const urlParams  = new URLSearchParams(location.search);
+      const slug = urlParams.get('e') || hashParams.get('e') || DEFAULT_SLUG;
+
+      const dialogUrl = `https://vk.ru/im?sel=-${GROUP_ID}`;
+
+      function showError(msg) {
+        $('spinner').style.display = 'none';
+        $('title').textContent = 'Что-то пошло не так';
+        $('status').style.display = 'none';
+        $('error').style.display = 'block';
+        $('error').textContent = msg;
+        $('fallback').href = dialogUrl;
+        $('fallback').style.display = 'inline-block';
+      }
+
+      function done() {
+        $('spinner').style.display = 'none';
+        $('title').textContent = 'Подарки ждут в чате ✨';
+        $('status').textContent = 'Открываю диалог с сообществом...';
+        $('fallback').href = dialogUrl;
+        $('fallback').textContent = '🎁 Открыть диалог';
+        $('fallback').style.display = 'inline-block';
+
+        // На мобильном ВК — открыть диалог автоматически
+        const platform = (urlParams.get('vk_platform') || '').toLowerCase();
+        const isMobile = platform.startsWith('mobile') || ['android','iphone','ipad'].includes(platform);
+        if (isMobile && window.vkBridge) {
+          setTimeout(() => {
+            vkBridge.send('VKWebAppOpenApp', {
+              app_id: 6981536,
+              location: `im?sel=-${GROUP_ID}`
+            }).catch(() => {
+              vkBridge.send('VKWebAppClose', { status: 'success' }).catch(() => {});
+            });
+          }, 700);
+        }
+      }
+
+      async function boot() {
+        if (!window.vkBridge) {
+          showError('Открой ссылку в приложении ВКонтакте.');
+          return;
+        }
+        try {
+          await vkBridge.send('VKWebAppInit');
+        } catch(e) {
+          showError('Не удалось запустить мини-апп. Попробуй ещё раз.');
+          return;
+        }
+
+        try {
+          $('status').textContent = 'Проверяю подписку…';
+          const resp = await fetch(`${BACKEND_URL}/trigger`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slug, launch_params: location.search.slice(1) }),
+          });
+          const data = await resp.json();
+          if (resp.ok && data.ok) {
+            done();
+          } else {
+            showError(data.error || 'Не удалось отправить подарки. Попробуй ещё раз.');
+          }
+        } catch(e) {
+          showError('Нет связи с сервером. Попробуй через минуту.');
+        }
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>
